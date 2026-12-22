@@ -1,0 +1,16 @@
+{
+  "name": "대한민국 전통시장",
+  "short_name": "전통시장지도",
+  "start_url": "/nadia/",
+  "scope": "/nadia/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
