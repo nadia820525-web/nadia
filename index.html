@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>전국 전통시장 지도</title>
+
+  <!-- 엑셀 파일 읽기 도구 -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+  <!-- ▼ 아래 '여기에_자바스크립트_키_입력' 글자만 2단계에서 복사한 키로 바꿔주세요 ▼ -->
+  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=cb65515a4c3652200b17fef0ed07b5e2&libraries=clusterer"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    #map { width: 100%; height: 100%; }
+
+    /* 상단 검색 및 필터 바 */
+    .top-bar {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20;
+      max-width: 460px;
+    }
+    .panel {
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 14px; padding: 10px 12px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .select-box, .search-input {
+      border: 1px solid #D1D5DB; border-radius: 8px;
+      padding: 8px 10px; font-size: 14px; outline: none; background: #FFF;
+    }
+    .select-box { width: 120px; }
+    .search-input { flex: 1; min-width: 0; }
+    .search-input:focus, .select-box:focus { border-color: #2563EB; }
+    .btn-reset {
+      border: none; border-radius: 8px; padding: 8px 10px;
+      font-size: 13px; font-weight: 600; background: #F3F4F6; color: #374151;
+      cursor: pointer; white-space: nowrap;
+    }
+    .status-text { font-size: 12px; color: #6B7280; }
+
+    /* 하단 상세정보 카드 */
+    .detail-card {
+      position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 30;
+      max-width: 460px; max-height: 70vh; overflow-y: auto; margin: 0 auto;
+      background: #FFF; border-radius: 16px; padding: 18px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+      display: none;
+    }
+    .detail-card.show { display: block; }
+    .detail-header { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 10px; }
+    .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+    .badge {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px;
+    }
+    .badge-code { background: #EFF6FF; color: #1D4ED8; }
+    .badge-type { background: #FEF3C7; color: #B45309; }
+    .market-title { font-size: 19px; font-weight: 700; color: #111827; }
+    .close-btn {
+      background: none; border: none; font-size: 24px; color: #9CA3AF;
+      cursor: pointer; line-height: 1; padding: 0 4px;
+    }
+    .info-list { list-style: none; font-size: 14px; color: #1F2937; display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .info-list li { display: flex; gap: 8px; }
+    .info-label { color: #6B7280; min-width: 68px; flex-shrink: 0; }
+
+    /* 시설 현황 태그 */
+    .facility-title { font-size: 12px; font-weight: 700; color: #4B5563; margin-bottom: 6px; }
+    .facility-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .fac-tag {
+      font-size: 12px; padding: 4px 8px; border-radius: 8px;
+      background: #F3F4F6; color: #6B7280;
+    }
+    .fac-tag.active { background: #ECFDF5; color: #047857; font-weight: 600; }
+
+    .note-box {
+      background: #F9FAFB; border-radius: 8px; padding: 8px 10px;
+      font-size: 13px; color: #4B5563; margin-bottom: 12px; display: none;
+    }
+    .kakao-link {
+      display: block; text-align: center; padding: 11px;
+      background: #FEE500; color: #191919; text-decoration: none;
+      font-weight: 700; font-size: 14px; border-radius: 10px;
+    }
+
+    /* 지도 로딩 실패 안내 */
+    .error-overlay {
+      position: fixed; inset: 0; z-index: 50; background: #F8FAFC;
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .error-box {
+      max-width: 420px; background: #FFF; border-radius: 16px; padding: 24px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.08); line-height: 1.7;
+    }
+    .error-box h2 { font-size: 18px; margin-bottom: 10px; color: #DC2626; }
+    .error-box ul { padding-left: 18px; font-size: 14px; color: #374151; }
+  </style>
+</head>
+<body>
+
+  <!-- 상단 필터 및 검색창 -->
+  <div class="top-bar">
+    <div class="panel">
+      <div class="row">
+        <select id="regionSelect" class="select-box">
+          <option value="">전국 전체</option>
+        </select>
+        <input type="text" id="searchInput" class="search-input" placeholder="시장명·시군구·주소 검색" />
+        <button class="btn-reset" id="resetBtn">초기화</button>
+      </div>
+      <div class="status-text" id="statusText">전통시장 데이터를 불러오는 중...</div>
+    </div>
+  </div>
+
+  <!-- 지도 표시 영역 -->
+  <div id="map"></div>
+
+  <!-- 마커 클릭 시 나타나는 상세 정보 카드 -->
+  <div class="detail-card" id="detailCard">
+    <div class="detail-header">
+      <div>
+        <div class="badges">
+          <span class="badge badge-code" id="cardCode">코드</span>
+          <span class="badge badge-type" id="cardType">상권유형</span>
+        </div>
+        <div class="market-title" id="cardName">시장명</div>
+      </div>
+      <button class="close-btn" id="closeCard">&times;</button>
+    </div>
+
+    <ul class="info-list">
+      <li><span class="info-label">지역</span><strong id="cardRegion">-</strong></li>
+      <li><span class="info-label">도로명주소</span><span id="cardAddr">-</span></li>
+      <li><span class="info-label">점포수</span><strong id="cardStores">-</strong></li>
+    </ul>
+
+    <div class="facility-title">주요 시설 현황</div>
+    <div class="facility-grid" id="facilityGrid"></div>
+
+    <div class="note-box" id="cardNote"></div>
+
+    <a id="kakaoMapLink" class="kakao-link" href="#" target="_blank">카카오맵 앱으로 크게 보기 / 길찾기</a>
+  </div>
+
+  <!-- 카카오맵 오류 안내 -->
+  <div class="error-overlay" id="errorOverlay">
+    <div class="error-box">
+      <h2>카카오맵을 불러오지 못했습니다</h2>
+      <ul>
+        <li>코드 11번째 줄의 <strong>JavaScript 키</strong>를 정확히 입력했는지 확인해 주세요.</li>
+        <li>카카오 개발자 사이트에서 <strong>카카오맵 활성화(ON)</strong> 상태를 확인해 주세요.</li>
+        <li>카카오 개발자 사이트 <strong>플랫폼 → Web</strong>에 깃허브 주소를 등록했는지 확인해 주세요.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    let map, clusterer;
+    let allMarkets = [];
+
+    // 1. 카카오맵 초기화
+    if (typeof kakao === 'undefined' || !kakao.maps) {
+      document.getElementById('errorOverlay').style.display = 'flex';
+    } else {
+      map = new kakao.maps.Map(document.getElementById('map'), {
+        center: new kakao.maps.LatLng(36.3504, 127.3845),
+        level: 12
+      });
+
+      clusterer = new kakao.maps.MarkerClusterer({
+        map: map,
+        averageCenter: true,
+        minLevel: 6
+      });
+
+      kakao.maps.event.addListener(map, 'click', () => {
+        document.getElementById('detailCard').classList.remove('show');
+      });
+
+      loadExcelData();
+    }
+
+    // 2. 같은 폴더의 markets.xlsx 자동 불러오기
+    async function loadExcelData() {
+      const statusEl = document.getElementById('statusText');
+      try {
+        const res = await fetch('./markets.xlsx');
+        if (!res.ok) throw new Error('markets.xlsx 파일을 찾을 수 없습니다.');
+
+        const buf = await res.arrayBuffer();
+        const workbook = XLSX.read(new Uint8Array(buf), { type: 'array' });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+        allMarkets = rows.map((row) => {
+          const c = {};
+          Object.keys(row).forEach((k) => { c[k.trim()] = row[k]; });
+          const lat = parseFloat(String(c['위도'] ?? '').trim());
+          const lng = parseFloat(String(c['경도'] ?? '').trim());
+
+          return {
+            code: String(c['시장코드'] ?? '').trim(),
+            name: String(c['시장명'] ?? '').trim(),
+            type: String(c['상권유형'] ?? '').trim(),
+            stores: String(c['점포수'] ?? '').trim(),
+            addr: String(c['도로명주소'] ?? '').trim(),
+            note: String(c['비고'] ?? '').trim(),
+            sido: String(c['광역구분'] ?? '').trim(),
+            sigungu: String(c['시군구'] ?? '').trim(),
+            arcade: String(c['아케이드'] ?? '').trim(),
+            fire: String(c['화재감지기'] ?? '').trim(),
+            lounge: String(c['고객휴게실'] ?? '').trim(),
+            parking: String(c['전용주차장'] ?? '').trim(),
+            edu: String(c['교육장'] ?? '').trim(),
+            lat,
+            lng
+          };
+        }).filter((m) => !isNaN(m.lat) && !isNaN(m.lng) && m.lat >= 32 && m.lat <= 40 && m.lng >= 123 && m.lng <= 133);
+
+        if (allMarkets.length === 0) {
+          statusEl.textContent = '표시할 좌표가 없습니다. 엑셀의 위도·경도 열을 확인해 주세요.';
+          return;
+        }
+
+        populateRegions();
+        renderMarkers(allMarkets);
+      } catch (err) {
+        statusEl.textContent = '데이터 로딩 오류: ' + err.message;
+      }
+    }
+
+    // 3. 광역구분 선택 목록 채우기
+    function populateRegions() {
+      const select = document.getElementById('regionSelect');
+      const regions = [...new Set(allMarkets.map((m) => m.sido).filter(Boolean))].sort();
+      regions.forEach((r) => {
+        const opt = document.createElement('option');
+        opt.value = r;
+        opt.textContent = r;
+        select.appendChild(opt);
+      });
+    }
+
+    // 4. 지도에 마커 표시
+    function renderMarkers(list) {
+      clusterer.clear();
+      const bounds = new kakao.maps.LatLngBounds();
+      const markers = [];
+
+      list.forEach((item) => {
+        const pos = new kakao.maps.LatLng(item.lat, item.lng);
+        const marker = new kakao.maps.Marker({ position: pos, title: item.name });
+
+        kakao.maps.event.addListener(marker, 'click', () => {
+          showDetail(item);
+          map.panTo(pos);
+        });
+
+        markers.push(marker);
+        bounds.extend(pos);
+      });
+
+      clusterer.addMarkers(markers);
+      if (markers.length > 0) map.setBounds(bounds);
+      document.getElementById('statusText').textContent = `표시된 전통시장: ${markers.length.toLocaleString()}곳`;
+    }
+
+    // 5. 시설 보유 여부 판별
+    function isPositive(val) {
+      const v = String(val || '').trim().toUpperCase();
+      if (!v || v === 'N' || v === 'X' || v === '0' || v === '없음' || v === '미보유' || v === '미설치' || v === '무') return false;
+      return true;
+    }
+
+    // 6. 상세정보 카드 열기
+    function showDetail(item) {
+      document.getElementById('cardCode').textContent = item.code ? `코드 ${item.code}` : '코드 없음';
+      document.getElementById('cardType').textContent = item.type || '전통시장';
+      document.getElementById('cardName').textContent = item.name || '이름 없음';
+      document.getElementById('cardRegion').textContent = [item.sido, item.sigungu].filter(Boolean).join(' ') || '-';
+      document.getElementById('cardAddr').textContent = item.addr || '-';
+
+      const storeNum = Number(String(item.stores).replace(/,/g, ''));
+      document.getElementById('cardStores').textContent =
+        item.stores && !isNaN(storeNum) ? `${storeNum.toLocaleString()}개` : (item.stores || '-');
+
+      // 5대 시설 배지 생성
+      const facilities = [
+        ['아케이드', item.arcade],
+        ['화재감지기', item.fire],
+        ['고객휴게실', item.lounge],
+        ['전용주차장', item.parking],
+        ['교육장', item.edu]
+      ];
+      const grid = document.getElementById('facilityGrid');
+      grid.innerHTML = '';
+      facilities.forEach(([label, val]) => {
+        const tag = document.createElement('span');
+        const active = isPositive(val);
+        tag.className = 'fac-tag' + (active ? ' active' : '');
+        tag.textContent = `${label}: ${val || '정보없음'}`;
+        grid.appendChild(tag);
+      });
+
+      // 비고 표시
+      const noteEl = document.getElementById('cardNote');
+      if (item.note) {
+        noteEl.textContent = `비고: ${item.note}`;
+        noteEl.style.display = 'block';
+      } else {
+        noteEl.style.display = 'none';
+      }
+
+      document.getElementById('kakaoMapLink').href =
+        `https://map.kakao.com/link/map/${encodeURIComponent(item.name)},${item.lat},${item.lng}`;
+
+      document.getElementById('detailCard').classList.add('show');
+    }
+
+    // 7. 검색 및 지역 필터 적용
+    function applyFilters() {
+      const region = document.getElementById('regionSelect').value;
+      const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+
+      const filtered = allMarkets.filter((m) => {
+        const matchRegion = !region || m.sido === region;
+        const matchKeyword = !keyword ||
+          m.name.toLowerCase().includes(keyword) ||
+          m.addr.toLowerCase().includes(keyword) ||
+          m.sigungu.toLowerCase().includes(keyword) ||
+          m.code.toLowerCase().includes(keyword);
+        return matchRegion && matchKeyword;
+      });
+      renderMarkers(filtered);
+    }
+
+    document.getElementById('regionSelect').addEventListener('change', applyFilters);
+    document.getElementById('searchInput').addEventListener('input', applyFilters);
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      document.getElementById('regionSelect').value = '';
+      document.getElementById('searchInput').value = '';
+      document.getElementById('detailCard').classList.remove('show');
+      renderMarkers(allMarkets);
+    });
+
+    document.getElementById('closeCard').addEventListener('click', () => {
+      document.getElementById('detailCard').classList.remove('show');
+    });
+  </script>
+</body>
+</html>
